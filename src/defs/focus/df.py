@@ -66,6 +66,12 @@ def foci_from_dataframe(
         focus = Focus(cell_layer, int(row["FOCUS::INDEX"]), cell_point)  # type: ignore
 
         focus.props = row_to_properties(row, "FOCUS::PROPS::")
+        if "FOCUS::PROPS::RLE" in row:
+            rle = row["FOCUS::PROPS::RLE"]
+            focus.props.rle = "" if pd.isna(rle) else str(rle)
+        for dimension in ("rle_height", "rle_width"):
+            if hasattr(focus.props, dimension):
+                setattr(focus.props, dimension, int(getattr(focus.props, dimension)))
 
         row_focus_id = row["FOCUS::ID"]
 

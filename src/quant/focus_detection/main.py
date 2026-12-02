@@ -9,16 +9,8 @@ from src.quant.ezmaps import locate
 from .stepwise_plot import plot_detected_foci
 from .config import FocusDetectionConfig
 from .threshold import get_detection_threshold
-
-
-def create_circle_mask(shape, center, radius):
-
-    grids = np.ogrid[: shape[0], : shape[1]]
-    dist_from_center = np.sqrt(
-        (grids[0] - center[0]) ** 2 + (grids[1] - center[1]) ** 2
-    )
-    mask = dist_from_center <= radius
-    return mask
+from .masks import create_circle_mask, create_intensity_island_mask
+from .rle import encode_rle
 
 
 def detect_foci(
@@ -61,9 +53,9 @@ def detect_foci(
 
     crop = cell.map.bounding_box.crop
 
-    masked_fluor = crop(fluor_layer_data.fluor_final) * (
-        crop(dilated_labels) == cell.label
-    ).astype(np.float32)
+    cell_mask = crop(dilated_labels) == cell.label
+    fluor_crop = crop(fluor_layer_data.fluor_final)
+    masked_fluor = fluor_crop * cell_mask.astype(np.float32)
 
     blobs = feature.blob_log(
         masked_fluor,
@@ -95,22 +87,25 @@ def detect_foci(
     foci = []
 
     for i, blob in enumerate(blobs):
-        blob_mask = np.zeros((masked_fluor.shape[0], masked_fluor.shape[1]))
-
         coordinates = blob[:2]
         radius = blob[2]  # foci coordinate and radius
 
-        # Mask each focus to determine its area and total intensity
-        blob_grid = create_circle_mask(
+        circle_mask = create_circle_mask(
             masked_fluor.shape,
             center=coordinates,
             radius=2 * radius,
         )
-        blob_mask[blob_grid] = 1
+        if config.focus_shape_type == "intensity_island":
+            focus_mask = create_intensity_island_mask(
+                fluor_crop,
+                circle_mask,
+                config.intensity_island_min_intensity_quantile,
+            )
+        else:
+            focus_mask = circle_mask & (masked_fluor != 0)
 
-        masked_focus = blob_mask * masked_fluor
-
-        focus_area = np.sum((masked_focus != 0).astype(np.float32))
+        masked_focus = np.where(focus_mask, fluor_crop, 0)
+        focus_area = np.count_nonzero(focus_mask)
         focus_tot_intensity = np.sum(masked_focus)
         focus_max_intensity = np.max(masked_focus)
 
@@ -128,6 +123,9 @@ def detect_foci(
                     area=focus_area,
                     tot_intensity=focus_tot_intensity,
                     max_intensity=focus_max_intensity,
+                    rle_height=focus_mask.shape[0],
+                    rle_width=focus_mask.shape[1],
+                    rle="-".join(map(str, encode_rle(focus_mask))),
                 ),
             )
         )
@@ -140,7 +138,7 @@ def detect_foci(
             foci,
             stepwise_figure_dest,
             detection_threshold=detection_threshold,
-            config = config
+            config=config,
         )
 
     return cell_layer, foci

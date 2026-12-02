@@ -16,6 +16,20 @@ options:
                         patterns; default: [].
   --root ROOT           Root directory against which include and exclude
                         patterns are evaluated; default: '.'.
+  --focus-shape-type {circle,intensity_island}
+                        The shape of foci - either the circle returned by LoG
+                        detection, or the island of pixels with an intensity
+                        greater than or equal to the quantile specified by
+                        --intensity-island-min-intensity-quantile of pixels
+                        inside the circle. Selects the 8-connected island with
+                        the greatest overlap with the circle, within the
+                        cell's analysis region; default: circle.
+  --intensity-island-min-intensity-quantile INTENSITY_ISLAND_MIN_INTENSITY_QUANTILE
+                        Quantile of finite pixel intensities inside both the
+                        detected circle and the cell's analysis region used as
+                        the minimum intensity for an intensity island. Must be
+                        between 0 and 1 inclusive (0.25 is the 25th
+                        percentile); default: 0.25.
   --detection-threshold-method DETECTION_THRESHOLD_METHOD
                         Method for the focus detection intensity threshold:
                         'absolute' uses --absolute-detection-threshold,

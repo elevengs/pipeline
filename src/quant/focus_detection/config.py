@@ -19,12 +19,20 @@ class FocusDetectionConfig:
     denoise_amount: float
     gaussian_sigma: float
     plot_crop_margin: int
-    detection_threshold_scope: str = "fov"
+    detection_threshold_scope: str
+    focus_shape_type: str
+    intensity_island_min_intensity_quantile: float
 
     def __post_init__(self):
         if self.detection_threshold_scope not in ("cell", "fov"):
             raise ValueError(
                 f"unsupported detection threshold scope {self.detection_threshold_scope}"
+            )
+        if self.focus_shape_type not in ("circle", "intensity_island"):
+            raise ValueError(f"unsupported focus shape type {self.focus_shape_type}")
+        if not 0.0 <= self.intensity_island_min_intensity_quantile <= 1.0:
+            raise ValueError(
+                "intensity_island_min_intensity_quantile must be between 0 and 1"
             )
 
     def with_additional_config(
@@ -66,11 +74,14 @@ class FocusDetectionConfig:
             denoise_amount=args.denoise_amount,
             gaussian_sigma=args.gaussian_sigma,
             plot_crop_margin=args.plot_crop_margin,
+            focus_shape_type=args.focus_shape_type,
+            intensity_island_min_intensity_quantile=args.intensity_island_min_intensity_quantile,
         )
 
 
 DEFAULT_DETECTION_CONFIG = FocusDetectionConfig(
     detection_threshold_method="IQR_multiple",
+    detection_threshold_scope="fov",
     absolute_detection_threshold=1.0,
     IQR_multiple=2.0,
     min_sigma=2.0,
@@ -83,10 +94,36 @@ DEFAULT_DETECTION_CONFIG = FocusDetectionConfig(
     denoise_amount=6.0,
     gaussian_sigma=1.2,
     plot_crop_margin=3,
+    focus_shape_type="intensity_island",
+    intensity_island_min_intensity_quantile=0.5,
 )
 
 
 def add_detection_config_args(parser: ArgumentParser):
+    parser.add_argument(
+        "--focus-shape-type",
+        choices=("circle", "intensity_island"),
+        default=DEFAULT_DETECTION_CONFIG.focus_shape_type,
+        help=(
+            "The shape of foci - either the circle "
+            "returned by LoG detection, or the island of pixels "
+            "with an intensity greater than or equal to the quantile specified "
+            "by --intensity-island-min-intensity-quantile of pixels inside the "
+            f"circle. default: {DEFAULT_DETECTION_CONFIG.focus_shape_type}."
+        ),
+    )
+    parser.add_argument(
+        "--intensity-island-min-intensity-quantile",
+        type=float,
+        default=DEFAULT_DETECTION_CONFIG.intensity_island_min_intensity_quantile,
+        help=(
+            "Quantile of finite pixel intensities inside both the detected "
+            "circle and the cell's analysis region used as "
+            "the minimum intensity for an intensity island. Must be between "
+            "0 and 1 inclusive (0.25 is the 25th percentile); "
+            f"default: {DEFAULT_DETECTION_CONFIG.intensity_island_min_intensity_quantile}."
+        ),
+    )
     parser.add_argument(
         "--detection-threshold-method",
         type=str,

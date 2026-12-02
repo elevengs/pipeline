@@ -2,12 +2,38 @@ from pathlib import Path
 
 import numpy as np
 from matplotlib import pyplot as plt
+from matplotlib.collections import LineCollection
 
 from src.defs import Cell, Focus, Layer
 from src.quant.focus_detection.fluor_layer import FluorLayerData
 from src.util.misc import FIGURE_LOCK
 from src.util.save import save_fig
 from .config import FocusDetectionConfig
+from .rle import decode_rle
+
+
+def draw_pixel_boundary(axis, mask, color, zorder=3):
+    """Draw only exposed pixel edges, at half-integer image coordinates."""
+    mask = np.asarray(mask, dtype=bool)
+    padded = np.pad(mask, 1, constant_values=False)
+    segments = []
+    for neighbor, start_offset, end_offset in (
+        (padded[:-2, 1:-1], (-0.5, -0.5), (0.5, -0.5)),  # top
+        (padded[2:, 1:-1], (-0.5, 0.5), (0.5, 0.5)),  # bottom
+        (padded[1:-1, :-2], (-0.5, -0.5), (-0.5, 0.5)),  # left
+        (padded[1:-1, 2:], (0.5, -0.5), (0.5, 0.5)),  # right
+    ):
+        rows, columns = np.nonzero(mask & ~neighbor)
+        centers = np.column_stack((columns, rows))
+        segments.extend(zip(centers + start_offset, centers + end_offset))
+
+    if segments:
+        axis.add_collection(
+            LineCollection(
+                segments, colors=color, linewidths=1, capstyle="butt", zorder=zorder
+            ),
+            autolim=False,
+        )
 
 
 def plot_detected_foci(
@@ -37,9 +63,8 @@ def plot_detected_foci(
         ("phase", fov.phase_data()),
     ]
 
-    # Show the detected blobs on the fluor_final image,
-    # because that is what blob_log is called with
-    SHOW_BLOBS_ON_IDX = 3
+    # Show the measured focus masks on the final fluorescence image.
+    SHOW_FOCI_ON_IDX = 3
 
     # Show the mapped foci on the "map" layer
     SHOW_MAP_ON_IDX = 5
@@ -54,17 +79,35 @@ def plot_detected_foci(
             axis.set_visible(False)
 
         def draw_cell_boundary(i):
-            axes[i].contour(crop(cell.mask), levels=1, colors="w")
+            draw_pixel_boundary(axes[i], crop(cell.mask), color="white")
 
         def show(i, x):
-            axes[i].imshow(crop(x))
+            pixels = crop(x)
+            axes[i].imshow(pixels, interpolation="nearest", origin="upper")
+            height, width = pixels.shape
+            axes[i].set_xlim(-0.5, width - 0.5)
+            axes[i].set_ylim(height - 0.5, -0.5)
 
-        for _, focus in enumerate(foci):
-            center = (focus.props.dim_1_coordinate, focus.props.dim_0_coordinate)
-            c = plt.Circle(
-                center, focus.props.radius, linewidth=2, fill=False, color="red"
+        for focus in foci:
+            focus_mask = decode_rle(
+                focus.props.rle,
+                focus.props.rle_height,
+                focus.props.rle_width,
             )
-            axes[SHOW_BLOBS_ON_IDX].add_patch(c)
+            draw_pixel_boundary(
+                axes[SHOW_FOCI_ON_IDX], focus_mask, color="red", zorder=4
+            )
+            axes[SHOW_FOCI_ON_IDX].add_patch(
+                plt.Circle(
+                    (focus.props.dim_1_coordinate, focus.props.dim_0_coordinate),
+                    radius=2 * focus.props.radius,  # Match the circle mask.
+                    fill=False,
+                    edgecolor="lightcoral",
+                    linestyle="--",
+                    linewidth=1,
+                    zorder=5,
+                )
+            )
 
         cell.map.show(
             ax=axes[SHOW_MAP_ON_IDX],
