@@ -80,6 +80,16 @@ def create_app(final_dir, root, out, config, n_strata=None):
                 ],
                 className="cell-picker",
             ),
+            html.Label("Foci coloring"),
+            dcc.RadioItems(
+                options=[
+                    {"label": "KDE density", "value": "kde"},
+                    {"label": "Cell / mirror colors", "value": "emphasis"},
+                ],
+                value="kde",
+                id="coloring",
+                inline=True,
+            ),
             dcc.Store(id="selection"),
             html.Div(id="selection-message", className="selection"),
             dcc.Tabs(
@@ -146,6 +156,12 @@ def create_app(final_dir, root, out, config, n_strata=None):
                         [{"label": "Cell outlines", "value": "outlines"}],
                         ["outlines"],
                         id="outlines",
+                    ),
+                    html.Button(
+                        "Zoom to selected cell",
+                        id="zoom-to-cell",
+                        disabled=True,
+                        n_clicks=0,
                     ),
                     html.P(
                         "Drag to pan, scroll to zoom, or double-click to reset. Click a cell to inspect it."
@@ -286,6 +302,7 @@ def create_app(final_dir, root, out, config, n_strata=None):
             "signs": signs,
             "focus": focus,
             "bin": selected_bin,
+            "revision": uuid4().hex,
         }
         message = f"Selected cell: {cell_id}"
         if focus:
@@ -313,8 +330,9 @@ def create_app(final_dir, root, out, config, n_strata=None):
         Input("bin", "value"),
         Input("selection", "data"),
         Input("view", "value"),
+        Input("coloring", "value"),
     )
-    def rep_plot(group, channel, bin_index, selection, view):
+    def rep_plot(group, channel, bin_index, selection, view, coloring):
         if view != "plot":
             raise PreventUpdate
         if not channel or bin_index is None:
@@ -322,7 +340,9 @@ def create_app(final_dir, root, out, config, n_strata=None):
         try:
             pop = population(group)
             with pop.lock:
-                return representative_figure(pop, channel, bin_index, selection)
+                return representative_figure(
+                    pop, channel, bin_index, selection, coloring=coloring
+                )
         except Exception as exc:
             return empty_figure(f"Could not draw representative plot: {exc}")
 
@@ -331,8 +351,9 @@ def create_app(final_dir, root, out, config, n_strata=None):
         Output("cell-map", "figure"),
         Input("selection", "data"),
         Input("view", "value"),
+        Input("coloring", "value"),
     )
-    def cell_details(selection, view):
+    def cell_details(selection, view, coloring):
         if view != "cell":
             raise PreventUpdate
         if not selection:
@@ -369,7 +390,12 @@ def create_app(final_dir, root, out, config, n_strata=None):
             try:
                 figure = (
                     representative_figure(
-                        pop, selection["channel"], selection["bin"], selection
+                        pop,
+                        selection["channel"],
+                        selection["bin"],
+                        selection,
+                        cell_view=True,
+                        coloring=coloring,
                     )
                     if selection["bin"] is not None
                     else empty_figure("No saved layer for this channel")
@@ -414,22 +440,29 @@ def create_app(final_dir, root, out, config, n_strata=None):
     @app.callback(
         Output("fov", "options"),
         Output("fov", "value"),
+        Output("zoom-to-cell", "disabled"),
         Input("group", "value"),
         Input("channel", "value"),
         Input("selection", "data"),
+        Input("zoom-to-cell", "n_clicks"),
         State("fov", "value"),
     )
-    def fovs(group, channel, selection, current):
+    def fovs(group, channel, selection, zoom_clicks, current):
         if not channel:
-            return [], None
+            return [], None, True
         pop = population(group)
         options = [
             {"label": str(fov.source_path.relative_to(root)), "value": fov_id}
             for fov_id, fov in pop.fovs.items()
         ]
-        if selection and selection["group"] == group:
+        has_selection = bool(selection and selection["group"] == group)
+        if has_selection:
             current = pop.cells[selection["id"]].fov.id
-        return options, current if current in pop.fovs else options[0]["value"]
+        return (
+            options,
+            current if current in pop.fovs else options[0]["value"],
+            not has_selection,
+        )
 
     @app.callback(
         Output("image-layer", "options"),
@@ -459,8 +492,11 @@ def create_app(final_dir, root, out, config, n_strata=None):
         Input("outlines", "value"),
         Input("selection", "data"),
         Input("view", "value"),
+        Input("zoom-to-cell", "n_clicks"),
     )
-    def field_of_view(group, fov_id, layer_index, contrast, outlines, selection, view):
+    def field_of_view(
+        group, fov_id, layer_index, contrast, outlines, selection, view, zoom_clicks
+    ):
         if view != "fov":
             raise PreventUpdate
         if fov_id is None or layer_index is None:
@@ -475,6 +511,9 @@ def create_app(final_dir, root, out, config, n_strata=None):
                     contrast,
                     bool(outlines),
                     selection["id"] if selection else None,
+                    f"{selection.get('revision', selection['id'])}:{zoom_clicks}"
+                    if selection
+                    else None,
                 )
         except Exception as exc:
             return empty_figure(f"Could not load field of view: {exc}")

@@ -78,38 +78,86 @@ def focus_points(population, channel, transforms, symmetrize):
     return np.concatenate([points * sign for sign in signs]), custom
 
 
-def representative_figure(population, channel, bin_index, selection=None):
+def add_foci(figure, points, custom, indices, name, color, size=5, **marker):
+    if not indices:
+        return
+    figure.add_trace(
+        go.Scattergl(
+            x=points[indices, 1],
+            y=points[indices, 0],
+            mode="markers",
+            customdata=[custom[i] for i in indices],
+            text=[
+                "Not mirrored" if custom[i][2:] == [1, 1] else "Mirrored"
+                for i in indices
+            ],
+            name=name,
+            marker={"size": size, "color": color, **marker},
+            hovertemplate="Cell %{customdata[0]}<br>Focus %{customdata[1]}<br>%{text}<extra></extra>",
+        )
+    )
+
+
+def representative_figure(
+    population, channel, bin_index, selection=None, *, cell_view=False, coloring="kde"
+):
     rep_map, transforms = population.representative(channel, bin_index)
     config = population.plot_config(channel)
     points, custom = focus_points(
         population, channel, transforms, config.rep_foci_symmetrize
     )
     figure = go.Figure()
-    if len(points):
-        try:
-            density = gaussian_kde(points.T)(points.T)
-        except (ValueError, np.linalg.LinAlgError):
-            density = np.ones(len(points))
-        order = np.argsort(density)
-        figure.add_trace(
-            go.Scattergl(
-                x=points[order, 1],
-                y=points[order, 0],
-                mode="markers",
-                customdata=[custom[i] for i in order],
-                name="Foci",
-                marker={
-                    "size": 5,
-                    "color": density[order],
-                    "colorscale": "Plasma",
-                    "cmin": config.rep_foci_colorbar_min,
-                    "cmax": config.rep_foci_colorbar_max,
-                    "showscale": True,
-                    "colorbar": {"title": "Density"},
-                },
-                hovertemplate="Cell %{customdata[0]}<br>Focus %{customdata[1]}<extra></extra>",
+    if coloring == "kde":
+        if len(points):
+            try:
+                density = gaussian_kde(points.T)(points.T)
+            except (ValueError, np.linalg.LinAlgError):
+                density = np.ones(len(points))
+            order = np.argsort(density).tolist()
+            add_foci(
+                figure,
+                points,
+                custom,
+                order,
+                "Foci",
+                density[order],
+                colorscale="Plasma",
+                cmin=config.rep_foci_colorbar_min,
+                cmax=config.rep_foci_colorbar_max,
+                showscale=True,
+                colorbar={"title": "Density"},
             )
+    elif cell_view:
+        selected_id = selection["id"] if selection else None
+        other = [i for i, row in enumerate(custom) if row[0] != selected_id]
+        selected = [
+            i
+            for i, row in enumerate(custom)
+            if row[0] == selected_id and row[2:] == [1, 1]
+        ]
+        mirrored = [
+            i
+            for i, row in enumerate(custom)
+            if row[0] == selected_id and row[2:] != [1, 1]
+        ]
+        add_foci(figure, points, custom, other, "Other cells’ foci", "#D3D3D3")
+        add_foci(
+            figure,
+            points,
+            custom,
+            mirrored,
+            "Selected cell mirrored foci",
+            "#FFF2C1",
+            size=8,
         )
+        add_foci(
+            figure, points, custom, selected, "Selected cell foci", "#FFCB05", size=8
+        )
+    else:
+        mirrored = [i for i, row in enumerate(custom) if row[2:] != [1, 1]]
+        original = [i for i, row in enumerate(custom) if row[2:] == [1, 1]]
+        add_foci(figure, points, custom, mirrored, "Mirrored foci", "#BBC7D3")
+        add_foci(figure, points, custom, original, "Original foci", "#00274C")
     add_map(figure, rep_map, "Representative cell", "#333333")
     if selection and selection["id"] in transforms:
         cell = population.cells[selection["id"]]
@@ -123,27 +171,22 @@ def representative_figure(population, channel, bin_index, selection=None):
             return (vectors @ matrix.T) * signs
 
         add_map(figure, cell.map, "Selected cell", "#009b83", transform)
-        selected = [
-            i
-            for i, row in enumerate(custom)
-            if row[0] == cell.id and row[2:] == signs.tolist()
-        ]
-        if selected:
-            figure.add_trace(
-                go.Scatter(
-                    x=points[selected, 1],
-                    y=points[selected, 0],
-                    mode="markers",
-                    customdata=[custom[i] for i in selected],
-                    name="Selected cell foci",
-                    marker={
-                        "size": 10,
-                        "color": "#009b83",
-                        "symbol": "circle-open",
-                        "line": {"width": 2},
-                    },
-                    hovertemplate="Cell %{customdata[0]}<br>Focus %{customdata[1]}<extra></extra>",
-                )
+        if coloring == "kde":
+            selected = [
+                i
+                for i, row in enumerate(custom)
+                if row[0] == cell.id and row[2:] == signs.tolist()
+            ]
+            add_foci(
+                figure,
+                points,
+                custom,
+                selected,
+                "Selected cell foci",
+                "#009b83",
+                size=10,
+                symbol="circle-open",
+                line={"width": 2},
             )
     records = population.all_bins(channel)[bin_index]
     figure.update_layout(
@@ -161,7 +204,15 @@ def representative_figure(population, channel, bin_index, selection=None):
     return figure
 
 
-def fov_figure(population, fov_id, layer_index, contrast, outlines, selected_id=None):
+def fov_figure(
+    population,
+    fov_id,
+    layer_index,
+    contrast,
+    outlines,
+    selected_id=None,
+    selection_revision=None,
+):
     data = population.fov_image(fov_id, layer_index)
     low, high = np.percentile(data[np.isfinite(data)], contrast)
     gray = np.nan_to_num(
@@ -175,17 +226,38 @@ def fov_figure(population, fov_id, layer_index, contrast, outlines, selected_id=
         ]
         visible = np.where(np.isin(fov.labels, labels), fov.labels, 0)
         rgb[find_boundaries(visible, mode="inner")] = [0, 210, 205]
+    selected_cell = None
     if (
         selected_id in population.cells
         and population.cells[selected_id].fov.id == fov_id
     ):
-        mask = fov.labels == population.cells[selected_id].label
+        selected_cell = population.cells[selected_id]
+        mask = fov.labels == selected_cell.label
         rgb[find_boundaries(mask, mode="inner")] = [255, 210, 0]
     figure = px.imshow(rgb, binary_string=True)
+    revision = fov_id
+    if selected_cell is not None:
+        props = vars(selected_cell.props)
+        height, width = data.shape
+        figure.update_xaxes(
+            range=[
+                max(0, props["bbox-1"] - 5) - 0.5,
+                min(width, props["bbox-3"] + 5) - 0.5,
+            ],
+            autorange=False,
+        )
+        figure.update_yaxes(
+            range=[
+                min(height, props["bbox-2"] + 5) - 0.5,
+                max(0, props["bbox-0"] - 5) - 0.5,
+            ],
+            autorange=False,
+        )
+        revision = f"{fov_id}:{selection_revision or selected_id}"
     figure.update_layout(
         template="plotly_white",
         dragmode="pan",
-        uirevision=fov_id,
+        uirevision=revision,
         margin={"l": 40, "r": 15, "t": 30, "b": 40},
         xaxis_title="Column (px)",
         yaxis_title="Row (px)",
