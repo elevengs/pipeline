@@ -1,0 +1,1 @@
+this folder was made by codex, I'm going to make a fully featured explorer but this is a temporary solution
