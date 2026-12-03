@@ -1,1 +1,1 @@
-"""Command-line exploration of representative-cell bins."""
+"""Interactive exploration of cell populations."""

@@ -1,47 +1,65 @@
-# Command-line cell explorer
+# Cell explorer
 
-From the repository directory, run:
+## Goals
+
+Display a plot (such as the rep_foci plot) and allow clicking on individual foci to determine what cell they came from, show the cell's stepwise plot, etc.
+
+For a given cell, you should be able to see its map transformed to the same coordinates as the rep cell.
+
+## Views
+
+### Plot View
+
+Shows the representative foci plot for a selected group, fluorescence channel, and length bin.
+Hover a point for its focus and cell IDs; click it to open Cell View. You can also
+choose a cell by ID or use **Random cell**, including cells with no foci.
+
+### Cell View
+
+Shows the selected cell's measurements, source image, stepwise figure, and map
+transformed onto its bin's representative cell. The overlay includes the cell's
+outline, midline, poles, and foci. Selecting a mirrored focus applies the same
+mirroring to the cell overlay.
+
+Missing stepwise figures are generated on selection and saved in the supplied
+output directory. Existing figures are reused. The full-size image opens from
+the link above the figure.
+
+### FOV View
+
+Shows the original field of view with selectable image layers, contrast controls,
+and cell outlines. Drag to pan, scroll to zoom, and double-click to reset. Zoom
+is preserved when changing layers or contrast. Click within a cell to open its
+Cell View; cells outside the finalized population cannot be selected. The
+selected cell is outlined in yellow.
+
+## Running
+
+From the repository directory:
 
 ```bash
+nix develop
 python -m src.explore.main out/stepwise --final-dir out/final --root ../../data
 ```
 
-Choose a group, fluorescence channel, and representative-cell length bin.
-Enter a cell's number or ID to open its stepwise PNG in your default image
-viewer, or enter `r` for a random cell in the bin. Missing figures are generated
-only when you select a cell, then reused on subsequent selections. The list is paged:
-`n`/`p` change pages, `l` redisplays the page, `b` goes back, and `q` quits.
-Random selection avoids the last opened cell when another cell is available.
+Open **http://127.0.0.1:8050**. Use `--port` to change the port and `--host` to
+change the bind address. Dash and Plotly are supplied by the project's Nix
+environment through `pyproject.toml` and `uv.lock`.
 
-Like `finalize`, the output directory is positional and the input directory is
-required. `--root` defaults to `.`; all paths are relative to the working directory.
-For example:
+`--final-dir` contains finalized group directories with `cells.csv`,
+`cell_layers.csv`, and `foci.csv`. `--root` is the original data/metadata root.
+The positional output directory holds stepwise figures, following the quant
+convention: `OUT/<source path relative to root>/id_<cell ID>_<channel>.png`.
 
-```bash
-python -m src.explore.main /path/to/out/stepwise --final-dir /path/to/out/final --root /path/to/data
-```
+The explorer uses the plotting code's stable length sort, equal-count bins,
+representative map calculation, and source calibration. Plot settings come from
+channel metadata and defaults. If finalize used a different bin count, pass
+`--n-strata`. Other plot overrides must match the channel metadata. Initial bin
+loading reconstructs cell maps from the original segmentation masks and can take
+a while; maps and the two most recently used representative bins are kept in memory.
 
-The explorer uses the finalized population (including cells with zero foci),
-converts saved midline lengths from pixels using the original source calibration,
-and applies the same stable length sort and equal-count splitting as the plots.
-It bins the whole group before selecting cells with the chosen channel. Bin counts
-come from channel metadata/defaults for `rep_foci`; use `--plot intensity` for
-`rep_intensity`. If you overrode the bin count when finalizing, supply the same
-value with `--n-strata 4`. Finalized outputs do not currently save the run's plot
-configuration, so retain the original metadata and source images/labels.
-
-Existing figures are read from the output directory, and missing figures are saved
-there when selected. Paths follow the same convention as `quant --save-stepwise-figures`:
-`OUT/<source path relative to root>/id_<cell ID>_<channel>.png`.
-Generation requires the original images/labels and the finalized `foci.csv`,
-including saved focus masks. It uses the recorded foci and detection threshold,
-and recomputes the fluorescence preprocessing panels; it does not rerun detection
-or modify the quantification CSVs. The last processed FOV/channel is cached in
-memory to speed up subsequent selections.
-
-Preprocessing uses pipeline defaults plus channel metadata. If quantification
-used custom preprocessing arguments, supply the matching `--bg-sub-radius`,
-`--denoise-radius`, `--denoise-amount`, and `--gaussian-sigma` values. These settings
-were not saved in the CSVs, so exact preprocessing reconstruction requires matching
-the original settings. Already saved PNGs are reused; remove a generated
-PNG from the output directory to regenerate it with different settings.
+Stepwise generation uses saved foci and thresholds, and recomputes fluorescence
+preprocessing. If quant used custom preprocessing, supply the matching
+`--bg-sub-radius`, `--denoise-radius`, `--denoise-amount`, and `--gaussian-sigma`.
+Channel metadata takes precedence. Existing PNGs are reused regardless of these
+settings. Quantification CSVs are read only.

@@ -39,20 +39,7 @@ def read_population(directory: Path) -> tuple[pd.DataFrame, pd.DataFrame]:
     return cells, layers
 
 
-def load_bins(
-    cells: pd.DataFrame,
-    layers: pd.DataFrame,
-    root: Path,
-    channel: str,
-    plot: str,
-    n_strata: int | None,
-) -> list[list[CellRecord]]:
-    """Bin the entire group before selecting cells with the requested channel.
-
-    Saved midline lengths are in pixels. Read source calibration and channel
-    plot settings without loading image arrays or repeating focus detection.
-    The final CSV's row order preserves the plotting order for tied lengths.
-    """
+def load_fovs(cells: pd.DataFrame, root: Path) -> dict:
     fov_ids = cells[CELL_ID].str.rsplit("_", n=1).str[0]
     required_ids = set(fov_ids)
     fovs = {}
@@ -80,6 +67,28 @@ def load_bins(
             f"Could not match {len(missing)} FOV(s) to the finalized cells. "
             "Check --root and that source images and labels have not changed."
         )
+
+    return fovs
+
+
+def load_bins(
+    cells: pd.DataFrame,
+    layers: pd.DataFrame,
+    root: Path,
+    channel: str,
+    plot: str,
+    n_strata: int | None,
+    fovs: dict | None = None,
+    filter_channel: bool = True,
+) -> list[list[CellRecord]]:
+    """Bin the entire group before selecting cells with the requested channel.
+
+    Saved midline lengths are in pixels. Read source calibration and channel
+    plot settings without loading image arrays or repeating focus detection.
+    The final CSV's row order preserves the plotting order for tied lengths.
+    """
+    fovs = load_fovs(cells, root) if fovs is None else fovs
+    fov_ids = cells[CELL_ID].str.rsplit("_", n=1).str[0]
 
     if n_strata is None:
         counts = {
@@ -116,7 +125,11 @@ def load_bins(
     bins = np.array_split(np.arange(len(records)), min(n_strata, len(records)))
     channel_ids = set(layers.loc[layers[CHANNEL] == channel, CELL_ID])
     return [
-        [records[index] for index in indices if records[index].id in channel_ids]
+        [
+            records[index]
+            for index in indices
+            if not filter_channel or records[index].id in channel_ids
+        ]
         for indices in bins
     ]
 
